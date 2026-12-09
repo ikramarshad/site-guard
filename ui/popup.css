@@ -1,0 +1,14 @@
+body { width: 380px; padding: 12px 14px; }
+header { display: flex; justify-content: space-between; align-items: center; }
+.site { font-weight: 600; margin: 6px 0 0; word-break: break-all; }
+.ev, .ask, .rule { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin-bottom: 6px; }
+.ev .row, .rule { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.ev .t { font-weight: 600; }
+.ev .d { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.ask { border-color: var(--red); }
+.ask .t { font-weight: 700; } .ask .d { font-size: 12px; margin: 3px 0 7px; }
+.ask .btns { display: flex; flex-wrap: wrap; gap: 5px; }
+.rule { padding: 5px 10px; }
+.rule .x { border: none; padding: 0 4px; color: var(--muted); }
+footer { display: flex; justify-content: space-between; margin-top: 12px; font-size: 12px; }
+a { color: #1570ef; }
