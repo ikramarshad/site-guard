@@ -49,6 +49,16 @@
       config: { enabled: s.enabled !== false, paused: !!site.paused, modes: s.modes || null, rules: site.rules || {} }
     });
   }
+  // Report links you click yourself, so the pop-up backstop never closes a tab you opened.
+  function reportLink(e) {
+    if (!e.isTrusted) return;
+    for (const n of (e.composedPath ? e.composedPath() : [e.target])) {
+      if (n && (n.tagName === 'A' || n.tagName === 'AREA') && n.href) { safeSend({ type: 'user-link', href: n.href }); return; }
+    }
+  }
+  for (const type of ['click', 'auxclick', 'contextmenu']) window.addEventListener(type, reportLink, true);
+  window.addEventListener('keydown', (e) => { if (e.isTrusted && e.key === 'Enter') reportLink(e); }, true);
+
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === 'local' && (changes.settings || changes.sites)) pushConfig();
   });
@@ -64,7 +74,7 @@
   let host = null, root = null;
   const ICONS = {
     miner: '⛏️', password: '🔑', keylog: '⌨️', exfil: '📤', 'clipboard-read': '📋', 'clipboard-write': '📋', media: '🎥',
-    screen: '🖥️', location: '📍', notifications: '🔔', downloads: '⬇️', files: '📁', folders: '🗂️', devices: '🔌', midi: '🎹', 'pointer-lock': '🖱️', 'keyboard-lock': '⌨️', nfc: '📶'
+    screen: '🖥️', location: '📍', notifications: '🔔', downloads: '⬇️', files: '📁', folders: '🗂️', devices: '🔌', midi: '🎹', 'pointer-lock': '🖱️', 'keyboard-lock': '⌨️', nfc: '📶', popups: '🪟', redirects: '↪️'
   };
   const CSS = `
     :host { all: initial; }

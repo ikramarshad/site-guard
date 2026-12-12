@@ -1,6 +1,7 @@
 // Site Guard background: keeps each tab's log and open questions, saves your
 // per-site choices, and handles known crypto-miner addresses (network rules).
 'use strict';
+importScripts('party.js');
 
 const CATEGORIES = {
   miner: 'Crypto-miners',
@@ -20,7 +21,9 @@ const CATEGORIES = {
   midi: 'MIDI devices',
   'pointer-lock': 'Locking your mouse pointer',
   'keyboard-lock': 'Capturing system keys (Esc, Alt+Tab)',
-  nfc: 'NFC tags and cards'
+  nfc: 'NFC tags and cards',
+  popups: 'Pop-up tabs and windows',
+  redirects: 'Sending you to another website by itself'
 };
 const DEFAULT_SETTINGS = { enabled: true, modes: Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, 'ask'])) };
 
@@ -88,7 +91,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (p) { if (!p.frames.includes(frameId)) p.frames.push(frameId); }
         else {
           p = { pid: ++pidSeq, kind: 'api', site: msg.site, category: a.category, ruleKey: a.ruleKey, title: a.title,
-            detail: a.detail, source: a.source, frames: [frameId], time: Date.now() };
+            detail: a.detail, source: a.source, url: a.url || '', frames: [frameId], time: Date.now() };
           st.prompts.push(p);
         }
         showPrompts(tabId, st);
@@ -100,6 +103,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'get-tab':
       getTab(msg.tabId).then(sendResponse);
       return true;
+    case 'user-link':
+      if (tabId != null && msg.href) {
+        const list = userLinks.get(tabId) || [];
+        list.push({ href: msg.href, time: Date.now() });
+        userLinks.set(tabId, list.filter((x) => Date.now() - x.time < 5000));
+      }
+      break;
     case 'categories':
       sendResponse(CATEGORIES);
       break;
@@ -140,6 +150,9 @@ async function decide(tabId, pid, decision) {
     return;
   }
   if (decision === 'allow-always' || decision === 'block-always') await saveRule(p.site, p.ruleKey, allow ? 'allow' : 'block');
+  if (allow && p.category === 'popups' && p.url && /^https?:/i.test(p.url)) {
+    chrome.tabs.create({ url: p.url, openerTabId: tabId }).catch(() => chrome.tabs.create({ url: p.url }));
+  }
   for (const frameId of p.frames) {
     chrome.tabs.sendMessage(tabId, { type: 'answer', ruleKey: p.ruleKey, decision }, { frameId }).catch(() => {});
   }
@@ -200,3 +213,66 @@ if (chrome.declarativeNetRequest.onRuleMatchedDebug) {
     });
   });
 }
+
+// ---- backstop: new tabs a page opens to another site without your click ----
+// guard.js stops window.open and script link clicks inside the page. This catches the rest
+// (for example pop-ups from ad frames). Links you click yourself (left, middle, Ctrl or
+// right-click "open in new tab") are reported by bridge.js and are never touched.
+const userLinks = new Map(); // tabId -> [{ href, time }]
+const pendingTargets = new Map(); // new tabId -> { sourceTabId, time }
+function hostname2(u) { try { return new URL(u).hostname; } catch { return ''; } }
+function clickedByUser(sourceTabId, url) {
+  const list = userLinks.get(sourceTabId) || [];
+  const h = hostname2(url);
+  return list.some((x) => Date.now() - x.time < 5000 &&
+    (x.href === url || hostname2(x.href) === h || sgParty.party(hostname2(x.href)) === sgParty.party(h)));
+}
+async function checkNewTab(sourceTabId, tabId, url) {
+  if (!/^https?:/i.test(url)) return;
+  let site = '';
+  try { site = hostname2((await chrome.tabs.get(sourceTabId)).url); } catch { return; }
+  if (!site) return;
+  const target = hostname2(url);
+  const key = sgParty.party(target);
+  if (key === sgParty.party(site)) return;
+  const { settings = {}, sites = {} } = await chrome.storage.local.get(['settings', 'sites']);
+  const s = sites[site] || {};
+  if (settings.enabled === false || s.paused) return;
+  const ruleKey = 'popups|' + key;
+  const saved = (s.rules || {})[ruleKey] || (s.rules || {})['popups|*'];
+  const mode = (settings.modes || {}).popups || 'ask';
+  if (saved === 'allow' || (!saved && mode === 'allow')) return;
+  if (clickedByUser(sourceTabId, url)) return;
+  await new Promise((r) => setTimeout(r, 400)); // the click report can arrive a moment late
+  if (clickedByUser(sourceTabId, url)) return;
+  chrome.tabs.remove(tabId).catch(() => {});
+  chrome.tabs.update(sourceTabId, { active: true }).catch(() => {});
+  withTab(sourceTabId, (st) => {
+    if (!st.site) st.site = site;
+    addEvent(st, {
+      category: 'popups', ruleKey, action: saved === 'block' || mode === 'block' ? 'blocked' : 'asking',
+      title: 'Pop-up tab blocked', detail: 'A new tab to ' + target + ' was opened by the page without you clicking a link to it, and was closed.',
+      source: target, frame: ''
+    });
+    if (saved !== 'block' && mode !== 'block' && !st.prompts.some((p) => p.ruleKey === ruleKey)) {
+      st.prompts.push({
+        pid: ++pidSeq, kind: 'api', site, category: 'popups', ruleKey, title: 'Pop-up tab blocked', url,
+        detail: 'This page opened ' + target + ' in a new tab by itself (you did not click a link to it). The tab was closed. "Allow once" opens it again.',
+        source: target, frames: [], time: Date.now()
+      });
+    }
+    showPrompts(sourceTabId, st);
+  });
+}
+chrome.webNavigation.onCreatedNavigationTarget.addListener(({ sourceTabId, tabId, url }) => {
+  if (sourceTabId == null || sourceTabId < 0) return;
+  if (/^https?:/i.test(url)) checkNewTab(sourceTabId, tabId, url);
+  else pendingTargets.set(tabId, { sourceTabId, time: Date.now() }); // about:blank first, real address later
+});
+chrome.webNavigation.onCommitted.addListener(({ tabId, frameId, url }) => {
+  const p = frameId === 0 && pendingTargets.get(tabId);
+  if (!p) return;
+  pendingTargets.delete(tabId);
+  if (Date.now() - p.time < 15000) checkNewTab(p.sourceTabId, tabId, url);
+});
+chrome.tabs.onRemoved.addListener((tabId) => { userLinks.delete(tabId); pendingTargets.delete(tabId); });

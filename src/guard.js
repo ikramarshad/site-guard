@@ -177,7 +177,7 @@
   const DEFAULT_MODES = {
     miner: 'ask', password: 'ask', keylog: 'ask', exfil: 'ask', 'clipboard-read': 'ask', 'clipboard-write': 'ask',
     media: 'ask', screen: 'ask', location: 'ask', notifications: 'ask', downloads: 'ask', files: 'ask', folders: 'ask', devices: 'ask',
-    midi: 'ask', 'pointer-lock': 'ask', 'keyboard-lock': 'ask', nfc: 'ask'
+    midi: 'ask', 'pointer-lock': 'ask', 'keyboard-lock': 'ask', nfc: 'ask', popups: 'ask', redirects: 'ask'
   };
 
   // Returns 'allow' | 'block' | 'ask' without prompting.
@@ -198,7 +198,7 @@
     const tag = ruleKey + '|' + action;
     if (reported.has(tag) && action !== 'asking') return;
     reported.add(tag);
-    send({ type: 'event', event: { category, ruleKey, action, title: info.title, detail: info.detail || '', source: info.source || '', frame: location.href.slice(0, 300) } });
+    send({ type: 'event', event: { category, ruleKey, action, title: info.title, detail: info.detail || '', source: info.source || '', url: info.url || '', frame: location.href.slice(0, 300) } });
   }
 
   // Ask the user (block first). Resolves true when allowed.
@@ -213,7 +213,7 @@
       p = { promise, resolve };
       pending.set(ruleKey, p);
       report(category, key, info, 'asking');
-      send({ type: 'ask', ask: { id: nextId++, category, ruleKey, title: info.title, detail: info.detail || '', source: info.source || '', frame: location.href.slice(0, 300) } });
+      send({ type: 'ask', ask: { id: nextId++, category, ruleKey, title: info.title, detail: info.detail || '', source: info.source || '', url: info.url || '', frame: location.href.slice(0, 300) } });
     }
     return p.promise;
   }
@@ -807,6 +807,69 @@
     }
   }
 
+  // ======================================================================
+  // 6. Pop-up tabs and windows, and redirects to another website
+  // ======================================================================
+  const gestureActive = () => !!(navigator.userActivation && navigator.userActivation.isActive);
+  function absUrl(u) { try { return new OrigURL(String(u), location.href).href; } catch { return ''; } }
+  function popupInfo(url, how, c) {
+    const h = hostOf(url) || 'a new page';
+    return {
+      title: 'Pop-up tab blocked', url, source: h,
+      detail: 'The page tried to open ' + h + ' in a new tab or window (' + how + ')' + who(c) +
+        '. Pop-up ads and scam pages do this when you click anywhere on them. "Allow once" opens it now.'
+    };
+  }
+  // Same site: allowed when you just clicked something. Another site: always asked.
+  function popupNeedsAsk(url) {
+    if (!url || /^(about|javascript):/i.test(url)) return !gestureActive();
+    if (!/^(https?|blob|data):/i.test(url)) return false;
+    return isThirdPartyUrl(url) || !gestureActive();
+  }
+  function popupKey(url) { const h = hostOf(url); return h ? party(h) : 'blank'; }
+  wrapMethod(W, 'open', () => function (args, t) {
+    const url = absUrl(args[0] == null || args[0] === '' ? 'about:blank' : args[0]);
+    if (!popupNeedsAsk(url)) return OrigReflect.apply(t, this, args);
+    const c = thirdPartyCaller();
+    if (checkSync('popups', popupKey(url), popupInfo(url, 'window.open', c))) return OrigReflect.apply(t, this, args);
+    return null;
+  });
+  const anchorTarget = getOwnPropertyDescriptor(HTMLAnchorElement.prototype, 'target');
+  function scriptPopupLink(a) {
+    if (!(a instanceof HTMLAnchorElement)) return null;
+    const tg = (anchorTarget.get.call(a) || '').toLowerCase();
+    if (!tg || tg === '_self' || tg === '_parent' || tg === '_top') return null;
+    const href = anchorHref.get.call(a) || '';
+    if (!/^https?:/i.test(href) || a.hasAttribute('download')) return null;
+    return popupNeedsAsk(href) ? href : null;
+  }
+
+  // Redirects: the top page moving you to another website by itself (no click from you).
+  if (W.top === W && W.navigation && typeof W.navigation.addEventListener === 'function') {
+    const released = new OrigSet();
+    addListener.call(W.navigation, 'navigate', (e) => {
+      try {
+        if (!e.cancelable || e.userInitiated || e.hashChange || e.downloadRequest != null) return;
+        if (e.navigationType === 'traverse' || e.navigationType === 'reload') return;
+        const dest = e.destination && e.destination.url;
+        if (!dest || !/^https?:/i.test(dest)) return;
+        if (released.has(dest)) { released.delete(dest); return; }
+        if (!isThirdPartyUrl(dest) || gestureActive()) return;
+        const h = hostOf(dest);
+        const key = party(h);
+        const info = {
+          title: 'Redirect to another website blocked', url: dest, source: h,
+          detail: 'This page tried to send you to ' + h + ' by itself, without you clicking a link. Fake prize pages and scam ads do this. "Allow once" goes there now.'
+        };
+        if (config && lookup('redirects', key).verdict === 'allow') return;
+        e.preventDefault();
+        askAfterConfig('redirects', key, info).then((ok) => {
+          if (ok) { released.add(dest); location.assign(dest); }
+        });
+      } catch { /* never break navigation on our own error */ }
+    });
+  }
+
   // Downloads started by a script without a click from you.
   const anchorHref = getOwnPropertyDescriptor(HTMLAnchorElement.prototype, 'href');
   function scriptDownload(a) {
@@ -820,6 +883,8 @@
     return { title: 'Download a file by itself', source: c.source, detail: 'The page tried to save a file ("' + name + '") to your computer without you clicking anything' + who(c) + '.' };
   }
   wrapMethod(HTMLElement.prototype, 'click', () => function (args, t) {
+    const pop = scriptPopupLink(this);
+    if (pop && !checkSync('popups', popupKey(pop), popupInfo(pop, 'a script clicked a hidden link', thirdPartyCaller()))) return undefined;
     const name = this instanceof HTMLAnchorElement && scriptDownload(this);
     if (!name) return OrigReflect.apply(t, this, args);
     askAfterConfig('downloads', '*', dlInfo(name, thirdPartyCaller())).then((ok) => { if (ok) OrigReflect.apply(t, this, args); });
@@ -828,6 +893,8 @@
   wrapMethod(EventTarget.prototype, 'dispatchEvent', () => function (args, t) {
     const ev = args[0];
     if (ev && ev.type === 'click' && this instanceof HTMLAnchorElement) {
+      const pop = scriptPopupLink(this);
+      if (pop && !checkSync('popups', popupKey(pop), popupInfo(pop, 'a script clicked a hidden link', thirdPartyCaller()))) return false;
       const name = scriptDownload(this);
       if (name) {
         askAfterConfig('downloads', '*', dlInfo(name, thirdPartyCaller())).then((ok) => {
