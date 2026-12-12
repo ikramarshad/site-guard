@@ -1,6 +1,6 @@
 'use strict';
 const ICONS = { miner: '⛏️', password: '🔑', keylog: '⌨️', exfil: '📤', 'clipboard-read': '📋', 'clipboard-write': '📋', media: '🎥',
-  screen: '🖥️', location: '📍', notifications: '🔔', downloads: '⬇️', files: '📁', folders: '🗂️', devices: '🔌', midi: '🎹', 'pointer-lock': '🖱️', 'keyboard-lock': '⌨️', nfc: '📶' };
+  screen: '🖥️', location: '📍', notifications: '🔔', downloads: '⬇️', files: '📁', folders: '🗂️', devices: '🔌', midi: '🎹', 'pointer-lock': '🖱️', 'keyboard-lock': '⌨️', nfc: '📶', popups: '🪟', redirects: '↪️' };
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let tabId = null, site = '', categories = {};
