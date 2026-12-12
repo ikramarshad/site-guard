@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Site Guard",
-  "version": "1.1.1",
-  "description": "Blocks hidden crypto-miners, password-stealing scripts, keyloggers and sensitive browser API use first, then asks you whether to allow them.",
-  "permissions": ["storage", "declarativeNetRequest", "declarativeNetRequestFeedback"],
+  "version": "1.2.0",
+  "description": "Blocks hidden crypto-miners, password-stealing scripts, keyloggers, pop-up tabs, redirects and sensitive browser API use first, then asks you whether to allow them.",
+  "permissions": ["storage", "declarativeNetRequest", "declarativeNetRequestFeedback", "webNavigation"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "src/background.js" },
   "content_scripts": [
