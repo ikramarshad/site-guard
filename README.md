@@ -1,5 +1,7 @@
 # Site Guard (Chrome extension)
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ikramarshad)
+
 A Chrome extension (Manifest V3) that watches what websites try to do inside your browser. It **blocks risky things first**, shows a card asking whether to allow them, and remembers your answer for that site.
 
 - **Download:** green **Code** button → **Download ZIP** (the repository root is the extension folder).
@@ -102,3 +104,7 @@ Tested in Chromium with a local fake shop whose "evil" scripts come from a secon
 ## License
 
 MIT
+
+## Support
+
+This extension is free and open source. If it helped you, you can support my work on [GitHub Sponsors](https://github.com/sponsors/ikramarshad) ❤ (one-time from $3 or monthly from $2).
